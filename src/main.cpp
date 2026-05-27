@@ -55,7 +55,7 @@ float getFilteredDistance(int trig, int echo, float& emaState) {
     float samples[MEDIAN_SAMPLES];
     for (int i = 0; i < MEDIAN_SAMPLES; i++) {
         samples[i] = getDistance(trig, echo);
-        delayMicroseconds(500);
+        delay(20);
     }
     float median = medianFilter(samples, MEDIAN_SAMPLES);
     // Skip timeout readings (0) from EMA update
