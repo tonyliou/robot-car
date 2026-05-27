@@ -14,12 +14,16 @@
 #define RIGHT_TRIG   8
 #define RIGHT_ECHO   7
 
+// --- Filter settings ---
+#define MEDIAN_SAMPLES 5
+#define EMA_ALPHA      0.2f
+
 // --- Distance readings (cm) ---
 float distFront = 0;
 float distLeft  = 0;
 float distRight = 0;
 
-// Returns distance in cm
+// Returns raw distance in cm (0 = timeout)
 float getDistance(int trig, int echo) {
     pinMode(trig, OUTPUT);
     digitalWrite(trig, LOW);
@@ -32,10 +36,39 @@ float getDistance(int trig, int echo) {
     return pulseIn(echo, HIGH, 30000) / 58.0;
 }
 
+// Insertion sort then return middle element
+float medianFilter(float* arr, int n) {
+    for (int i = 1; i < n; i++) {
+        float key = arr[i];
+        int j = i - 1;
+        while (j >= 0 && arr[j] > key) {
+            arr[j + 1] = arr[j];
+            j--;
+        }
+        arr[j + 1] = key;
+    }
+    return arr[n / 2];
+}
+
+// Median of MEDIAN_SAMPLES readings, then EMA smoothing
+float getFilteredDistance(int trig, int echo, float& emaState) {
+    float samples[MEDIAN_SAMPLES];
+    for (int i = 0; i < MEDIAN_SAMPLES; i++) {
+        samples[i] = getDistance(trig, echo);
+        delayMicroseconds(500);
+    }
+    float median = medianFilter(samples, MEDIAN_SAMPLES);
+    // Skip timeout readings (0) from EMA update
+    if (median > 0) {
+        emaState = EMA_ALPHA * median + (1.0f - EMA_ALPHA) * emaState;
+    }
+    return emaState;
+}
+
 void readAllSensors() {
-    distFront = getDistance(FRONT_TRIG, FRONT_ECHO);
-    distLeft  = getDistance(LEFT_TRIG,  LEFT_ECHO);
-    distRight = getDistance(RIGHT_TRIG, RIGHT_ECHO);
+    distFront = getFilteredDistance(FRONT_TRIG, FRONT_ECHO, distFront);
+    distLeft  = getFilteredDistance(LEFT_TRIG,  LEFT_ECHO,  distLeft);
+    distRight = getFilteredDistance(RIGHT_TRIG, RIGHT_ECHO, distRight);
 }
 
 void printSensors() {
