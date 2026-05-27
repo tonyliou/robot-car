@@ -126,6 +126,4 @@ void loop() {
 
     // Add control logic here
     // e.g. setMotors(50, 50);
-
-    delay(100);
 }
