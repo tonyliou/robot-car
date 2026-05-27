@@ -1,10 +1,10 @@
 #include <Arduino.h>
 
 // --- Motor pins ---
-#define L_MOTOR_FWD  3
-#define L_MOTOR_BWD  5
-#define R_MOTOR_FWD  6
-#define R_MOTOR_BWD  9
+#define L_MOTOR_FWD  5
+#define L_MOTOR_BWD  3
+#define R_MOTOR_FWD  9
+#define R_MOTOR_BWD  6
 
 // --- Ultrasonic sensor pins ---
 #define FRONT_TRIG   4
