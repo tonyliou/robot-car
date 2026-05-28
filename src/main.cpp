@@ -15,8 +15,8 @@
 #define RIGHT_ECHO   7
 
 // --- Filter settings ---
-#define MEDIAN_SAMPLES 5
-#define EMA_ALPHA      0.2f
+#define MEDIAN_SAMPLES 3
+#define EMA_ALPHA      0.4f
 
 // --- Distance readings (cm) ---
 float distFront = 0;
@@ -33,7 +33,7 @@ float getDistance(int trig, int echo) {
     digitalWrite(trig, LOW);
 
     pinMode(echo, INPUT);
-    return pulseIn(echo, HIGH, 30000) / 58.0;
+    return pulseIn(echo, HIGH, 10000) / 58.0;
 }
 
 // Insertion sort then return middle element
@@ -55,7 +55,7 @@ float getFilteredDistance(int trig, int echo, float& emaState) {
     float samples[MEDIAN_SAMPLES];
     for (int i = 0; i < MEDIAN_SAMPLES; i++) {
         samples[i] = getDistance(trig, echo);
-        delay(20);
+        delay(5);
     }
     float median = medianFilter(samples, MEDIAN_SAMPLES);
     // Skip timeout readings (0) from EMA update
