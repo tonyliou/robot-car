@@ -18,23 +18,30 @@
 #define MEDIAN_SAMPLES 3
 #define EMA_ALPHA      0.4f
 
+// --- Sensor FSM timing ---
+#define ECHO_TIMEOUT_US   10000UL  // 10ms max echo ~171cm
+#define ECHO_WAIT_TIMEOUT 12000UL  // max wait for echo to go HIGH after trigger
+#define INTER_SAMPLE_MS      20UL  // HC-SR04: >=20ms between triggers
+
 // --- Distance readings (cm) ---
 float distFront = 0;
 float distLeft  = 0;
 float distRight = 0;
 
-// Returns raw distance in cm (0 = timeout)
-float getDistance(int trig, int echo) {
-    pinMode(trig, OUTPUT);
-    digitalWrite(trig, LOW);
-    delayMicroseconds(2);
-    digitalWrite(trig, HIGH);
-    delayMicroseconds(10);
-    digitalWrite(trig, LOW);
+// --- Sensor FSM state ---
+enum SensorState { SS_IDLE, SS_WAIT_ECHO_HIGH, SS_WAIT_ECHO_LOW, SS_COOLDOWN };
 
-    pinMode(echo, INPUT);
-    return pulseIn(echo, HIGH, 10000) / 58.0;
-}
+static const uint8_t TRIG_PIN[3] = { FRONT_TRIG, LEFT_TRIG,  RIGHT_TRIG };
+static const uint8_t ECHO_PIN[3] = { FRONT_ECHO, LEFT_ECHO,  RIGHT_ECHO };
+static float* const  DIST_OUT[3] = { &distFront,  &distLeft,   &distRight };
+
+static SensorState   sState       = SS_IDLE;
+static uint8_t       sCurSensor   = 0;
+static uint8_t       sSampleCount = 0;
+static float         sSamples[MEDIAN_SAMPLES];
+static float         sEmaState[3] = { 0.0f, 0.0f, 0.0f };
+static unsigned long sStateStart  = 0;  // millis() in IDLE/COOLDOWN, micros() in WAIT states
+static unsigned long sEchoStart   = 0;  // micros() when echo went HIGH
 
 // Insertion sort then return middle element
 float medianFilter(float* arr, int n) {
@@ -50,25 +57,63 @@ float medianFilter(float* arr, int n) {
     return arr[n / 2];
 }
 
-// Median of MEDIAN_SAMPLES readings, then EMA smoothing
-float getFilteredDistance(int trig, int echo, float& emaState) {
-    float samples[MEDIAN_SAMPLES];
-    for (int i = 0; i < MEDIAN_SAMPLES; i++) {
-        samples[i] = getDistance(trig, echo);
-        delay(5);
-    }
-    float median = medianFilter(samples, MEDIAN_SAMPLES);
-    // Skip timeout readings (0) from EMA update
-    if (median > 0) {
-        emaState = EMA_ALPHA * median + (1.0f - EMA_ALPHA) * emaState;
-    }
-    return emaState;
-}
+void updateSensors() {
+    unsigned long now_us = micros();
+    unsigned long now_ms = millis();
 
-void readAllSensors() {
-    distFront = getFilteredDistance(FRONT_TRIG, FRONT_ECHO, distFront);
-    distLeft  = getFilteredDistance(LEFT_TRIG,  LEFT_ECHO,  distLeft);
-    distRight = getFilteredDistance(RIGHT_TRIG, RIGHT_ECHO, distRight);
+    switch (sState) {
+    case SS_IDLE:
+        if (now_ms - sStateStart < INTER_SAMPLE_MS) return;
+        digitalWrite(TRIG_PIN[sCurSensor], LOW);
+        delayMicroseconds(2);
+        digitalWrite(TRIG_PIN[sCurSensor], HIGH);
+        delayMicroseconds(10);
+        digitalWrite(TRIG_PIN[sCurSensor], LOW);
+        sStateStart = now_us;
+        sState = SS_WAIT_ECHO_HIGH;
+        break;
+
+    case SS_WAIT_ECHO_HIGH:
+        if (digitalRead(ECHO_PIN[sCurSensor]) == HIGH) {
+            sEchoStart = micros();
+            sState = SS_WAIT_ECHO_LOW;
+        } else if (now_us - sStateStart > ECHO_WAIT_TIMEOUT) {
+            sSamples[sSampleCount++] = 0.0f;
+            sStateStart = now_ms;
+            sState = SS_COOLDOWN;
+        }
+        break;
+
+    case SS_WAIT_ECHO_LOW:
+        if (digitalRead(ECHO_PIN[sCurSensor]) == LOW) {
+            unsigned long dur = micros() - sEchoStart;
+            sSamples[sSampleCount++] = (dur < ECHO_TIMEOUT_US) ? dur / 58.0f : 0.0f;
+            sStateStart = now_ms;
+            sState = SS_COOLDOWN;
+        } else if (micros() - sEchoStart > ECHO_TIMEOUT_US) {
+            sSamples[sSampleCount++] = 0.0f;
+            sStateStart = now_ms;
+            sState = SS_COOLDOWN;
+        }
+        break;
+
+    case SS_COOLDOWN:
+        if (now_ms - sStateStart < INTER_SAMPLE_MS) return;
+        if (sSampleCount < MEDIAN_SAMPLES) {
+            sStateStart = now_ms - INTER_SAMPLE_MS;
+            sState = SS_IDLE;
+        } else {
+            float median = medianFilter(sSamples, MEDIAN_SAMPLES);
+            if (median > 0.0f)
+                sEmaState[sCurSensor] = EMA_ALPHA * median + (1.0f - EMA_ALPHA) * sEmaState[sCurSensor];
+            *DIST_OUT[sCurSensor] = sEmaState[sCurSensor];
+            sSampleCount = 0;
+            sCurSensor   = (sCurSensor + 1) % 3;
+            sStateStart  = now_ms - INTER_SAMPLE_MS;
+            sState = SS_IDLE;
+        }
+        break;
+    }
 }
 
 void printSensors() {
@@ -113,17 +158,33 @@ void setMotors(float leftSpeed, float rightSpeed) {
 }
 
 void setup() {
-    Serial.begin(9600);
+    Serial.begin(115200);
+
     pinMode(L_MOTOR_FWD, OUTPUT);
     pinMode(L_MOTOR_BWD, OUTPUT);
     pinMode(R_MOTOR_FWD, OUTPUT);
     pinMode(R_MOTOR_BWD, OUTPUT);
+
+    pinMode(FRONT_TRIG, OUTPUT); pinMode(FRONT_ECHO, INPUT);
+    pinMode(LEFT_TRIG,  OUTPUT); pinMode(LEFT_ECHO,  INPUT);
+    pinMode(RIGHT_TRIG, OUTPUT); pinMode(RIGHT_ECHO, INPUT);
+    digitalWrite(FRONT_TRIG, LOW);
+    digitalWrite(LEFT_TRIG,  LOW);
+    digitalWrite(RIGHT_TRIG, LOW);
+
+    sStateStart = millis() - INTER_SAMPLE_MS;  // first trigger fires immediately
 }
 
 void loop() {
-    readAllSensors();
-    printSensors();
+    updateSensors();
 
-    // Add control logic here
+    // Add control logic here — runs at thousands of Hz
+    // distFront / distLeft / distRight update asynchronously
     // e.g. setMotors(50, 50);
+
+    static unsigned long lastPrint = 0;
+    if (millis() - lastPrint >= 100) {
+        lastPrint = millis();
+        printSensors();
+    }
 }
