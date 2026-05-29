@@ -24,9 +24,15 @@
 #define INTER_SAMPLE_MS      20UL  // HC-SR04: >=20ms between triggers
 
 // --- Distance readings (cm) ---
-float distFront = 0;
+float distFront = 0;   // EMA-filtered
 float distLeft  = 0;
 float distRight = 0;
+
+float rawFront = 0;    // median only (pre-EMA)
+float rawLeft  = 0;
+float rawRight = 0;
+
+float lastSamples[3][MEDIAN_SAMPLES];  // individual raw samples per sensor
 
 // --- Sensor FSM state ---
 enum SensorState { SS_IDLE, SS_WAIT_ECHO_HIGH, SS_WAIT_ECHO_LOW, SS_COOLDOWN };
@@ -34,6 +40,7 @@ enum SensorState { SS_IDLE, SS_WAIT_ECHO_HIGH, SS_WAIT_ECHO_LOW, SS_COOLDOWN };
 static const uint8_t TRIG_PIN[3] = { FRONT_TRIG, LEFT_TRIG,  RIGHT_TRIG };
 static const uint8_t ECHO_PIN[3] = { FRONT_ECHO, LEFT_ECHO,  RIGHT_ECHO };
 static float* const  DIST_OUT[3] = { &distFront,  &distLeft,   &distRight };
+static float* const  RAW_OUT[3]  = { &rawFront,   &rawLeft,    &rawRight  };
 
 static SensorState   sState       = SS_IDLE;
 static uint8_t       sCurSensor   = 0;
@@ -103,7 +110,9 @@ void updateSensors() {
             sStateStart = now_ms - INTER_SAMPLE_MS;
             sState = SS_IDLE;
         } else {
+            memcpy(lastSamples[sCurSensor], sSamples, sizeof(sSamples));
             float median = medianFilter(sSamples, MEDIAN_SAMPLES);
+            *RAW_OUT[sCurSensor] = median;
             if (median > 0.0f)
                 sEmaState[sCurSensor] = EMA_ALPHA * median + (1.0f - EMA_ALPHA) * sEmaState[sCurSensor];
             *DIST_OUT[sCurSensor] = sEmaState[sCurSensor];
@@ -117,10 +126,26 @@ void updateSensors() {
 }
 
 void printSensors() {
-    Serial.print("Front: "); Serial.print(distFront, 1);
-    Serial.print(" cm  |  Left: "); Serial.print(distLeft, 1);
-    Serial.print(" cm  |  Right: "); Serial.print(distRight, 1);
-    Serial.println(" cm");
+    const float* f = lastSamples[0];
+    const float* l = lastSamples[1];
+    const float* r = lastSamples[2];
+    Serial.println(F("          Front    Left   Right"));
+    for (int i = 0; i < MEDIAN_SAMPLES; i++) {
+        Serial.print(F("S")); Serial.print(i + 1);
+        Serial.print(F("(cm):  "));
+        Serial.print(f[i], 1); Serial.print(F("   "));
+        Serial.print(l[i], 1); Serial.print(F("   "));
+        Serial.println(r[i], 1);
+    }
+    Serial.print(F("Med(cm): "));
+    Serial.print(rawFront,  1); Serial.print(F("   "));
+    Serial.print(rawLeft,   1); Serial.print(F("   "));
+    Serial.println(rawRight, 1);
+    Serial.print(F("EMA(cm): "));
+    Serial.print(distFront, 1); Serial.print(F("   "));
+    Serial.print(distLeft,  1); Serial.print(F("   "));
+    Serial.println(distRight, 1);
+    Serial.println(F("------------------------------"));
 }
 
 // Speed range: -100 (full reverse) to +100 (full forward), 0 = stop
