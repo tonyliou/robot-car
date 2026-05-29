@@ -18,6 +18,9 @@
 #define MEDIAN_SAMPLES 3
 #define EMA_ALPHA      0.4f
 
+// --- Output mode: comment out for human-readable, keep for Serial Plotter ---
+#define PLOTTER_MODE
+
 // --- Sensor FSM timing ---
 #define ECHO_TIMEOUT_US   10000UL  // 10ms max echo ~171cm
 #define ECHO_WAIT_TIMEOUT 12000UL  // max wait for echo to go HIGH after trigger
@@ -125,6 +128,16 @@ void updateSensors() {
     }
 }
 
+#ifdef PLOTTER_MODE
+void printSensors() {
+    // Front sensor only: Raw1, Raw2, Raw3, Median, EMA (5 channels)
+    Serial.print(F("Front_Raw1:")); Serial.print(lastSamples[0][0], 1); Serial.print(F(","));
+    Serial.print(F("Front_Raw2:")); Serial.print(lastSamples[0][1], 1); Serial.print(F(","));
+    Serial.print(F("Front_Raw3:")); Serial.print(lastSamples[0][2], 1); Serial.print(F(","));
+    Serial.print(F("Front_Median:")); Serial.print(rawFront,  1); Serial.print(F(","));
+    Serial.print(F("Front_EMA:"));    Serial.println(distFront, 1);
+}
+#else
 void printSensors() {
     const float* f = lastSamples[0];
     const float* l = lastSamples[1];
@@ -147,6 +160,7 @@ void printSensors() {
     Serial.println(distRight, 1);
     Serial.println(F("------------------------------"));
 }
+#endif
 
 // Speed range: -100 (full reverse) to +100 (full forward), 0 = stop
 void setMotorLeft(float speed) {
